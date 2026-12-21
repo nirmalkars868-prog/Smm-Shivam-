@@ -207,9 +207,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleLogoTap = (e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation();
+    if (e.type === 'touchend') e.preventDefault();
     const now = Date.now();
     // Touch devices fire both touchend and click for one tap; count it once.
-    if (now - lastHandledTapRef.current < 350) return;
+    if (now - lastHandledTapRef.current < 60) return;
     lastHandledTapRef.current = now;
     // If last tap was more than 4.5 seconds ago, reset counter
     if (now - lastTapTimeRef.current > 4500) {

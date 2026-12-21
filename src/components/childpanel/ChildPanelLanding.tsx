@@ -63,7 +63,7 @@ export const ChildPanelLanding: React.FC<ChildPanelLandingProps> = ({
 
   const handleSecretTap = () => {
     const now = Date.now();
-    if (now - lastHandledSecretTapRef.current < 350) return;
+    if (now - lastHandledSecretTapRef.current < 60) return;
     lastHandledSecretTapRef.current = now;
     if (now - lastSecretTapTimeRef.current > 4000) {
       secretTapCountRef.current = 1;

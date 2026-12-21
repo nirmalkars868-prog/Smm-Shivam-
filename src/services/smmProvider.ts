@@ -17,7 +17,7 @@ export class SMMProviderClient {
   private apiKey: string;
 
   constructor(apiUrl: string, apiKey: string) {
-    this.apiUrl = apiUrl.trim();
+    let u=(apiUrl||'').trim(); if(u && !/^https?:\/\//i.test(u)) u='https://'+u; this.apiUrl=u.replace(/\/+$/,'');
     this.apiKey = apiKey.trim();
   }
 
@@ -46,6 +46,7 @@ export class SMMProviderClient {
           'User-Agent': 'SMM-Panel-Server/1.0',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(60000),
       });
 
       if (!response.ok) {
@@ -109,6 +110,7 @@ export class SMMProviderClient {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(60000),
       });
 
       if (!response.ok) {
@@ -177,6 +179,7 @@ export class SMMProviderClient {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
         body: params.toString(),
+        signal: AbortSignal.timeout(60000),
       });
 
       const data = await response.json();

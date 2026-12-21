@@ -455,6 +455,11 @@ function ensureArray<T>(data: any): T[] {
 }
 
 class DatabaseStore {
+  private batchDepth = 0;
+  private batchDirty = false;
+  private syncTimer: any = null;
+  beginBatch(){ this.batchDepth++; }
+  endBatch(){ this.batchDepth=Math.max(0,this.batchDepth-1); if(this.batchDepth===0&&this.batchDirty){this.batchDirty=false;this.syncToRtdb();} }
   private memoryDb: DatabaseSchema;
   private filePath = path.join(process.cwd(), 'smm_store_data.json');
 
@@ -787,6 +792,10 @@ class DatabaseStore {
   }
 
   private syncToRtdb() {
+    if (this.batchDepth>0){ this.batchDirty=true; return; }
+    // Coalesce rapid consecutive syncs (bulk import) into one write
+    if (this.syncTimer){ this.batchDirty=true; return; }
+    this.syncTimer=setTimeout(()=>{this.syncTimer=null; if(this.batchDirty){this.batchDirty=false;this.syncToRtdb();}},1500);
     this.saveToDisk();
     const sanitized = cleanForFirebase(this.sanitizeDbForRtdb(this.memoryDb));
 

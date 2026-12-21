@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+smm_store_data.json
+*.zip
+*.tar.gz

@@ -45,6 +45,12 @@ const DEFAULT_PROVIDER: Provider = {
   updatedAt: new Date().toISOString(),
 };
 
+async function safeJson(res: Response): Promise<any> {
+  const text = await res.text();
+  try { return JSON.parse(text); } catch {
+    throw new Error('Server se sahi jawab nahi aaya (HTTP ' + res.status + '). Panel restart/deploy ho raha ho sakta hai, 1 minute baad dobara try karo.');
+  }
+}
 export const ApiProviders: React.FC = () => {
   const [providers, setProviders] = useState<Provider[]>([DEFAULT_PROVIDER]);
   const [selectedProvider, setSelectedProvider] = useState<Provider>(DEFAULT_PROVIDER);
@@ -84,7 +90,7 @@ export const ApiProviders: React.FC = () => {
   const fetchProviders = async () => {
     try {
       const res = await fetch('/api/admin/providers');
-      const data = await res.json();
+      const data = await safeJson(res);
       if (data.providers && data.providers.length > 0) {
         setProviders(data.providers);
         // Retain or select active provider
@@ -117,7 +123,7 @@ export const ApiProviders: React.FC = () => {
   const fetchLogs = async () => {
     try {
       const res = await fetch('/api/admin/logs');
-      const data = await res.json();
+      const data = await safeJson(res);
       setSyncLogs(data.logs || []);
     } catch (e) {
       console.error(e);
@@ -161,7 +167,7 @@ export const ApiProviders: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
+      const data = await safeJson(res);
       if (!res.ok || data.error) {
         throw new Error(data.error || 'Failed to save provider settings');
       }
@@ -200,7 +206,7 @@ export const ApiProviders: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
+      const data = await safeJson(res);
       if (res.ok && data.success) {
         setMessage({ type: 'success', text: `Provider "${newProvName}" added successfully!` });
         setShowAddProviderModal(false);
@@ -229,7 +235,7 @@ export const ApiProviders: React.FC = () => {
       const res = await fetch(`/api/admin/providers/${p.id}`, {
         method: 'DELETE',
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (res.ok && data.success) {
         setMessage({ type: 'success', text: 'Provider deleted successfully!' });
         fetchProviders();
@@ -250,7 +256,7 @@ export const ApiProviders: React.FC = () => {
       const res = await fetch(`/api/admin/providers/${selectedProvider.id}/test`, {
         method: 'POST',
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       setTestResult(data);
     } catch (err: any) {
       setTestResult({ success: false, message: err.message || 'Connection test failed' });
@@ -268,7 +274,7 @@ export const ApiProviders: React.FC = () => {
       const res = await fetch(`/api/admin/providers/${selectedProvider.id}/preview`, {
         method: 'POST',
       });
-      const data = await res.json();
+      const data = await safeJson(res);
       if (data.success) {
         setPreviewData(data.preview);
         setShowPreviewModal(true);
@@ -290,8 +296,8 @@ export const ApiProviders: React.FC = () => {
       const res = await fetch(`/api/admin/providers/${selectedProvider.id}/import`, {
         method: 'POST',
       });
-      const data = await res.json();
-      if (data.success && data.summary) {
+      const data = await safeJson(res);
+      if (data.success && data.summary && !(data.summary.errors > 0 && data.summary.checked === 0)) {
         setSyncSummary(data.summary);
         setShowPreviewModal(false);
         setMessage({
@@ -301,7 +307,7 @@ export const ApiProviders: React.FC = () => {
         fetchProviders();
         fetchLogs();
       } else {
-        throw new Error(data.error || 'Import failed');
+        throw new Error(data.error || data.summary?.message || 'Import failed');
       }
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message });
@@ -400,7 +406,7 @@ export const ApiProviders: React.FC = () => {
                 </span>
               </div>
 
-              <form onSubmit={handleSaveSettings} className="space-y-4">
+              <form noValidate onSubmit={handleSaveSettings} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold uppercase text-zinc-300 mb-1">
@@ -612,7 +618,7 @@ export const ApiProviders: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleCreateNewProvider} className="space-y-4 text-xs">
+            <form noValidate onSubmit={handleCreateNewProvider} className="space-y-4 text-xs">
               <div>
                 <label className="block text-zinc-300 mb-1 font-bold uppercase">Provider Name *</label>
                 <input
@@ -685,7 +691,7 @@ export const ApiProviders: React.FC = () => {
             <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
               <h3 className="text-sm font-black text-yellow-400 flex items-center gap-2">
                 <Eye className="w-4 h-4 text-yellow-400" />
-                <span>Import Preview ({previewData.totalAvailable} Services Found)</span>
+                <span>Import Preview ({previewData.totalFound ?? previewData.totalAvailable} Services Found)</span>
               </h3>
               <button
                 type="button"
@@ -697,7 +703,7 @@ export const ApiProviders: React.FC = () => {
             </div>
 
             <div className="overflow-y-auto flex-1 divide-y divide-zinc-900 text-xs font-mono pr-1">
-              {previewData.sampleServices?.map((s: any, idx: number) => (
+              {(previewData.sampleNewServices || previewData.sampleServices)?.map((s: any, idx: number) => (
                 <div key={idx} className="py-2.5 flex items-center justify-between gap-4">
                   <div className="truncate">
                     <span className="text-yellow-400 font-bold mr-2">#{s.service}</span>

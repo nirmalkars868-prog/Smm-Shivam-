@@ -1002,6 +1002,9 @@ app.post('/api/admin/providers/:id/import', async (req, res) => {
   try {
     const { id } = req.params;
     const summary = await ServiceSyncEngine.syncProviderServices(id);
+    if (summary.errors > 0 && summary.checked === 0) {
+      return res.status(502).json({ error: summary.message || 'Provider se services nahi aayi' });
+    }
     res.json({ success: true, summary });
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'Service import failed' });
@@ -1888,6 +1891,24 @@ async function start() {
     console.log(`🚀 SMM Panel Server running at http://0.0.0.0:${PORT}`);
   });
 }
+
+// Auto-sync scheduler: sync providers whose interval has elapsed (checks every 15 min)
+const SYNC_INTERVAL_MS: Record<string, number> = { '1h': 3600e3, '6h': 6*3600e3, '12h': 12*3600e3, '24h': 24*3600e3 };
+async function runDueAutoSyncs() {
+  try {
+    for (const provider of db.getProviders()) {
+      if (!provider.autoSync || provider.status !== 'active' || !provider.apiKey) continue;
+      const interval = SYNC_INTERVAL_MS[provider.autoSyncInterval || '6h'] || SYNC_INTERVAL_MS['6h'];
+      const last = provider.lastSyncAt ? new Date(provider.lastSyncAt).getTime() : 0;
+      if (Date.now() - last >= interval) {
+        console.log('Auto-sync starting for provider', provider.id);
+        await ServiceSyncEngine.syncProviderServices(provider.id).catch((e:any)=>console.warn('Auto-sync failed', provider.id, e?.message));
+      }
+    }
+  } catch (e:any) { console.warn('Auto-sync scheduler notice:', e?.message); }
+}
+setInterval(runDueAutoSyncs, 15*60*1000);
+setTimeout(runDueAutoSyncs, 60*1000);
 
 start();
 

@@ -109,7 +109,9 @@ export class ServiceSyncEngine {
     let errorsCount = 0;
 
     const now = new Date().toISOString();
-
+    db.beginBatch();
+    let summary: SyncSummary;
+    try {
     // Process each service returned by the provider
     for (const raw of rawServices) {
       try {
@@ -191,7 +193,7 @@ export class ServiceSyncEngine {
       }
     });
 
-    const summary: SyncSummary = {
+    summary = {
       checked: rawServices.length,
       newServices: newServicesCount,
       updatedServices: updatedServicesCount,
@@ -220,7 +222,7 @@ export class ServiceSyncEngine {
 
     // Clean up empty categories that do not contain any services
     db.cleanEmptyCategories();
-
+    } finally { db.endBatch(); }
     return summary;
   }
 

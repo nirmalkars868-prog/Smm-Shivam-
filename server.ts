@@ -83,7 +83,12 @@ app.get('/api/muse/alerts', (req, res) => {
       needsManualVerification: d.status === 'Pending',
     };
   });
-  res.json({ orders, users, withdrawals, deposits, checkedAt: new Date().toISOString() });
+  const tickets = db.getTickets().map((t: any) => ({
+    id: t.id, username: t.username, subject: t.subject, orderId: t.orderId,
+    status: t.status, createdAt: t.createdAt, updatedAt: t.updatedAt,
+    lastMessage: Array.isArray(t.messages) && t.messages.length ? t.messages[t.messages.length - 1] : null,
+  }));
+  res.json({ orders, users, withdrawals, deposits, tickets, checkedAt: new Date().toISOString() });
 });
 
 

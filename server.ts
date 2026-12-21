@@ -6,6 +6,10 @@ import { db } from './src/db/store';
 import { SMMProviderClient } from './src/services/smmProvider';
 import { ServiceSyncEngine } from './src/services/serviceSync';
 import { Order, Ticket, ChildPanel } from './src/types';
+import crypto from 'crypto';
+import { initializeApp as initAdminApp, getApps as getAdminApps } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import firebaseConfig from './firebase-applet-config.json';
 
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -15,6 +19,56 @@ app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 // Disable x-powered-by for security
 app.disable('x-powered-by');
+
+// --- Admin authentication ---
+// Existing panel login is Firebase Auth. Admin API routes require a valid
+// Firebase ID token belonging to an admin email. No password is stored here.
+const adminApp = getAdminApps().length === 0
+  ? initAdminApp({ projectId: (firebaseConfig as any).projectId })
+  : getAdminApps()[0];
+const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'shivamnirmalkar26@gmail.com,admin@smmshivam.com')
+  .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+
+app.use('/api/admin', async (req, res, next) => {
+  try {
+    const header = String(req.headers.authorization || '');
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    if (!token) return res.status(401).json({ error: 'Admin login required' });
+    const decoded = await getAdminAuth(adminApp).verifyIdToken(token);
+    const email = String(decoded.email || '').toLowerCase();
+    if (!ADMIN_EMAILS.includes(email)) {
+      return res.status(403).json({ error: 'Admin access denied' });
+    }
+    next();
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired admin login' });
+  }
+});
+
+// --- Muse alert feed (read-only) ---
+// Protected by a secret token supplied only via Render env var MUSE_ALERT_TOKEN.
+app.get('/api/muse/alerts', (req, res) => {
+  const expected = process.env.MUSE_ALERT_TOKEN || '';
+  if (!expected) return res.status(503).json({ error: 'Alert feed not configured' });
+  const provided = String(req.headers['x-muse-token'] || '');
+  const a = Buffer.from(provided); const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  const orders = db.getOrders().map((o: any) => ({
+    id: o.id, userName: o.userName, serviceName: o.serviceName, category: o.category,
+    quantity: o.quantity, sellingPrice: o.sellingPrice, status: o.status, createdAt: o.createdAt,
+  }));
+  const users = db.getUsers().map((u: any) => ({
+    id: u.id, username: u.username, email: u.email, role: u.role, createdAt: u.createdAt,
+  }));
+  const withdrawals = db.getReferralWithdrawals().map((w: any) => ({
+    id: w.id, username: w.username, amount: w.amount, upiId: w.upiId, upiName: w.upiName,
+    status: w.status, requestedAt: w.requestedAt,
+  }));
+  res.json({ orders, users, withdrawals, checkedAt: new Date().toISOString() });
+});
+
 
 // API ROUTES
 

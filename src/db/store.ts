@@ -458,6 +458,14 @@ class DatabaseStore {
   private batchDepth = 0;
   private batchDirty = false;
   private syncTimer: any = null;
+  // DATA-LOSS GUARD: never sync to Firebase until the existing cloud data
+  // has been loaded. A fresh deploy starts with demo defaults in memory;
+  // syncing those before the cloud load finishes wipes providers/API keys,
+  // services and settings in Firebase.
+  private cloudLoadComplete = false;
+  private diskDataLoaded = false;
+  private protectedProviderKeys = new Map<string, string>();
+  private protectedCounts = { services: 0, categories: 0 };
   beginBatch(){ this.batchDepth++; }
   endBatch(){ this.batchDepth=Math.max(0,this.batchDepth-1); if(this.batchDepth===0&&this.batchDirty){this.batchDirty=false;this.syncToRtdb();} }
   private memoryDb: DatabaseSchema;
@@ -539,6 +547,7 @@ class DatabaseStore {
             };
             this.restoreWelcomeAudioFile();
           }
+          this.diskDataLoaded = true;
           console.log('⚡ Loaded store data from local persistent disk JSON file');
         }
       }
@@ -601,6 +610,36 @@ class DatabaseStore {
 
   private static RTDB_REST_URL = 'https://smm-shivam-2-default-rtdb.firebaseio.com';
 
+  // Remember non-empty provider API keys so an empty value can never
+  // overwrite a saved key, in memory or in Firebase.
+  private rememberProviderKeys(providers: any[]) {
+    for (const p of providers || []) {
+      if (p && p.id && p.apiKey) this.protectedProviderKeys.set(String(p.id), String(p.apiKey));
+    }
+  }
+
+  private mergeProvidersPreservingKeys(incoming: Provider[]): Provider[] {
+    this.rememberProviderKeys(this.memoryDb.providers as any[]);
+    this.rememberProviderKeys(incoming as any[]);
+    return (incoming || []).map((p: any) => {
+      if (p && !p.apiKey && this.protectedProviderKeys.has(String(p.id))) {
+        return { ...p, apiKey: this.protectedProviderKeys.get(String(p.id)) };
+      }
+      return p;
+    });
+  }
+
+  private markCloudLoadComplete(source: string) {
+    if (!this.cloudLoadComplete) {
+      this.cloudLoadComplete = true;
+      console.log(`🛡️ Cloud data load complete (${source}); Firebase sync enabled`);
+      if (this.batchDirty) {
+        this.batchDirty = false;
+        this.syncToRtdb();
+      }
+    }
+  }
+
   private async fetchCloudRtdbData(): Promise<void> {
     try {
       const res = await fetch(`${DatabaseStore.RTDB_REST_URL}/smm_store.json`);
@@ -608,9 +647,9 @@ class DatabaseStore {
         const parsed = await res.json();
         if (parsed && typeof parsed === 'object') {
           console.log('⚡ Successfully fetched persistent cloud database from Firebase RTDB REST API');
-          if (parsed.providers) this.memoryDb.providers = ensureArray<Provider>(parsed.providers);
-          if (parsed.categories) this.memoryDb.categories = ensureArray<Category>(parsed.categories);
-          if (parsed.services) this.memoryDb.services = ensureArray<Service>(parsed.services);
+          if (parsed.providers) this.memoryDb.providers = this.mergeProvidersPreservingKeys(ensureArray<Provider>(parsed.providers));
+          this.memoryDb.categories = ensureArray<Category>(parsed.categories); // missing = intentionally cleared, do not restore defaults
+          this.memoryDb.services = ensureArray<Service>(parsed.services); // missing = intentionally cleared, do not restore defaults
           if (parsed.orders) this.memoryDb.orders = ensureArray<Order>(parsed.orders);
           if (parsed.users) this.memoryDb.users = ensureArray<User>(parsed.users);
           if (parsed.syncLogs) this.memoryDb.syncLogs = ensureArray<SyncLog>(parsed.syncLogs);
@@ -634,8 +673,13 @@ class DatabaseStore {
           }
           this.cleanEmptyCategories();
           this.ensureAdminUserCredentials();
+          this.protectedCounts = {
+            services: this.memoryDb.services.length,
+            categories: this.memoryDb.categories.length,
+          };
           this.saveToDisk();
         }
+        this.markCloudLoadComplete('REST');
       }
     } catch (err) {
       console.warn('Firebase RTDB REST initial fetch warning:', err);
@@ -658,9 +702,9 @@ class DatabaseStore {
             const parsed = snapshot.val();
             if (parsed) {
               console.log('⚡ Loaded store data from Firebase Realtime Database SDK');
-              if (parsed.providers) this.memoryDb.providers = ensureArray<Provider>(parsed.providers);
-              if (parsed.categories) this.memoryDb.categories = ensureArray<Category>(parsed.categories);
-              if (parsed.services) this.memoryDb.services = ensureArray<Service>(parsed.services);
+              if (parsed.providers) this.memoryDb.providers = this.mergeProvidersPreservingKeys(ensureArray<Provider>(parsed.providers));
+              this.memoryDb.categories = ensureArray<Category>(parsed.categories); // missing = intentionally cleared, do not restore defaults
+              this.memoryDb.services = ensureArray<Service>(parsed.services); // missing = intentionally cleared, do not restore defaults
               if (parsed.orders) this.memoryDb.orders = ensureArray<Order>(parsed.orders);
               if (parsed.users) this.memoryDb.users = ensureArray<User>(parsed.users);
               if (parsed.syncLogs) this.memoryDb.syncLogs = ensureArray<SyncLog>(parsed.syncLogs);
@@ -684,9 +728,14 @@ class DatabaseStore {
               }
               this.cleanEmptyCategories();
               this.ensureAdminUserCredentials();
+              this.protectedCounts = {
+                services: this.memoryDb.services.length,
+                categories: this.memoryDb.categories.length,
+              };
               this.saveToDisk();
             }
           }
+          this.markCloudLoadComplete('SDK');
         })
         .catch(() => {});
 
@@ -697,9 +746,9 @@ class DatabaseStore {
           if (snapshot.exists()) {
             const parsed = snapshot.val();
             if (parsed) {
-              if (parsed.providers) this.memoryDb.providers = ensureArray<Provider>(parsed.providers);
-              if (parsed.categories) this.memoryDb.categories = ensureArray<Category>(parsed.categories);
-              if (parsed.services) this.memoryDb.services = ensureArray<Service>(parsed.services);
+              if (parsed.providers) this.memoryDb.providers = this.mergeProvidersPreservingKeys(ensureArray<Provider>(parsed.providers));
+              this.memoryDb.categories = ensureArray<Category>(parsed.categories); // missing = intentionally cleared, do not restore defaults
+              this.memoryDb.services = ensureArray<Service>(parsed.services); // missing = intentionally cleared, do not restore defaults
               if (parsed.orders) this.memoryDb.orders = ensureArray<Order>(parsed.orders);
               if (parsed.users) this.memoryDb.users = ensureArray<User>(parsed.users);
               if (parsed.tickets) this.memoryDb.tickets = ensureArray<Ticket>(parsed.tickets);
@@ -792,6 +841,24 @@ class DatabaseStore {
   }
 
   private syncToRtdb() {
+    // DATA-LOSS GUARD: until cloud data has loaded (or real data was found
+    // on disk), memory may hold only demo defaults. Queue the sync instead
+    // of overwriting Firebase with defaults/empty values.
+    if (!this.cloudLoadComplete && !this.diskDataLoaded) {
+      this.batchDirty = true;
+      return;
+    }
+    // Empty-value guard: restore saved API keys if memory lost them, and
+    // never push an empty services/categories list over a populated cloud.
+    this.memoryDb.providers = this.mergeProvidersPreservingKeys(this.memoryDb.providers);
+    if (this.memoryDb.services.length === 0 && this.protectedCounts.services > 0) {
+      console.warn('🛡️ Blocked sync: services empty in memory but cloud has data');
+      return;
+    }
+    if (this.memoryDb.categories.length === 0 && this.protectedCounts.categories > 0) {
+      console.warn('🛡️ Blocked sync: categories empty in memory but cloud has data');
+      return;
+    }
     if (this.batchDepth>0){ this.batchDirty=true; return; }
     // Coalesce rapid consecutive syncs (bulk import) into one write
     if (this.syncTimer){ this.batchDirty=true; return; }

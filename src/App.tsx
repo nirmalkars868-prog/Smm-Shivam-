@@ -80,6 +80,12 @@ const getThemeClass = (themeName?: string) => {
   }
 };
 
+// Client-side UI gate only; the server independently verifies the Firebase
+// ID token and admin email on every /api/admin request.
+const ADMIN_EMAILS = ['shivamnirmalkar26@gmail.com', 'admin@smmshivam.com'];
+const isAdminEmail = (email?: string | null) =>
+  !!email && ADMIN_EMAILS.includes(email.trim().toLowerCase());
+
 export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<any | null>(null);
   const [isAuthInitializing, setIsAuthInitializing] = useState<boolean>(true);
@@ -90,6 +96,7 @@ export default function App() {
   const [userBalance, setUserBalance] = useState<number>(0.0);
   const [userInfo, setUserInfo] = useState<User | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<'user' | 'admin'>('user');
   const [settings, setSettings] = useState<AdminSettingsType | undefined>(undefined);
 
   const [categories, setCategories] = useState<Category[]>([]);
@@ -212,13 +219,8 @@ export default function App() {
             setUserInfo(profile);
             setUserBalance(profile.balance || 0);
 
-            const adminCheck =
-              profile.role === 'admin' ||
-              (user.email && user.email.toLowerCase().includes('shivamnirmalkar26'));
-
-            if (adminCheck) {
-              setIsAdmin(true);
-            }
+            // Admin UI only for a real Firebase session on an admin email.
+            setIsAdmin(isAdminEmail(user.email));
           }
         } catch (err) {
           console.warn('Error fetching profile from RTDB:', err);
@@ -391,7 +393,7 @@ export default function App() {
   const handleAuthSuccess = (user: User) => {
     setUserInfo(user);
     setUserBalance(user.balance);
-    const adminCheck = user.role === 'admin' || (user.email && user.email.toLowerCase().includes('shivamnirmalkar26'));
+    const adminCheck = isAdminEmail(auth.currentUser?.email || user.email);
     if (adminCheck) {
       setIsAdmin(true);
       setCurrentTab('admin-overview');
@@ -400,6 +402,7 @@ export default function App() {
       setCurrentTab('new-order');
     }
     setIsAuthOpen(false);
+    setAuthMode('user');
     fetchInitialData();
   };
 
@@ -414,6 +417,7 @@ export default function App() {
     setUserInfo(null);
     setIsAdmin(false);
     setUserBalance(0);
+    setAuthMode('user');
     setIsAuthOpen(true);
   };
 
@@ -430,34 +434,20 @@ export default function App() {
   };
 
   const handleSecretAdminUnlock = () => {
-    const secretAdminUser: User = {
-      id: 'usr-admin',
-      username: 'yourshivamff_',
-      email: 'admin@smmshivam.com',
-      whatsappNo: '9516862495',
-      balance: 500.0,
-      totalSpent: 0,
-      role: 'admin',
-      apiKey: 'usr_api_key_88f910a2b',
-      status: 'active',
-      referralCode: 'ADMIN09',
-      referralBalance: 0,
-      totalReferralEarnings: 0,
-      totalReferralWithdrawn: 0,
-      referralEligible: true,
-      createdAt: new Date().toISOString(),
-    };
-    setFirebaseUser({
-      uid: 'usr-admin',
-      email: 'admin@smmshivam.com',
-      displayName: 'yourshivamff_',
-    } as any);
-    setUserInfo(secretAdminUser);
-    setUserBalance(secretAdminUser.balance);
-    setIsAdmin(true);
-    setCurrentTab('admin-overview');
-    setIsAuthOpen(false);
-    localStorage.setItem('smm_panel_userId', secretAdminUser.id);
+    // Logo-tap entry point (7 taps): keep the gesture, but it only opens the
+    // real admin email/password login. No local/fake admin session is created,
+    // so admin API calls always carry a genuine Firebase ID token.
+    if (isAdminEmail(auth.currentUser?.email)) {
+      // Already signed in as admin: go straight to the admin panel.
+      setIsAdmin(true);
+      setCurrentTab('admin-overview');
+      setIsAuthOpen(false);
+      setAuthMode('user');
+      return;
+    }
+    setIsAdmin(false);
+    setAuthMode('admin');
+    setIsAuthOpen(true);
   };
 
   // While Firebase Auth is initializing, show a loading screen.
@@ -526,13 +516,14 @@ export default function App() {
         {isAuthOpen && (
           <AuthModal
             isOpen={isAuthOpen}
-            onClose={() => setIsAuthOpen(false)}
+            onClose={() => { setIsAuthOpen(false); setAuthMode('user'); }}
             onAuthSuccess={handleAuthSuccess}
             allowClose={true}
             childPanelId={activePanelSlug}
             childPanelBranding={childBranding}
             settings={effectiveSettings}
             onTriggerSecretAdmin={handleSecretAdminUnlock}
+            adminLoginOnly={authMode === 'admin'}
           />
         )}
 
@@ -578,7 +569,7 @@ export default function App() {
         setTheme={setTheme}
         userInfo={activeUser}
         settings={effectiveSettings}
-        onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenAuth={() => { setAuthMode('user'); setIsAuthOpen(true); }}
         onLogout={handleLogout}
         activePanelSlug={activePanelSlug}
         onResetToMainPanel={() => handleSwitchPanel(null)}
@@ -706,13 +697,14 @@ export default function App() {
       {/* Auth Login/Signup Modal */}
       <AuthModal
         isOpen={!firebaseUser || isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
+        onClose={() => { setIsAuthOpen(false); setAuthMode('user'); }}
         onAuthSuccess={handleAuthSuccess}
         allowClose={!!firebaseUser}
         childPanelId={activePanelSlug || undefined}
         childPanelBranding={childBranding}
         settings={effectiveSettings}
         onTriggerSecretAdmin={handleSecretAdminUnlock}
+        adminLoginOnly={authMode === 'admin'}
       />
 
       {/* Floating Support Buttons */}

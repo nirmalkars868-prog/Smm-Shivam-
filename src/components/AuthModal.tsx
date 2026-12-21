@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LogIn, UserPlus, Phone, Mail, Lock, User as UserIcon, X, Check, AlertTriangle, ShieldCheck, Gift } from 'lucide-react';
 import { User } from '../types';
-import { auth, rtdb, ref, get, set, signInWithEmailAndPassword, createUserWithEmailAndPassword } from '../lib/firebaseClient';
+import { auth, rtdb, ref, get, set, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from '../lib/firebaseClient';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -13,6 +13,7 @@ interface AuthModalProps {
   childPanelBranding?: any;
   settings?: any;
   onTriggerSecretAdmin?: () => void;
+  adminLoginOnly?: boolean;
 }
 
 export async function fetchUserProfile(uid: string, identifierOrEmail: string = ''): Promise<User | null> {
@@ -178,6 +179,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   childPanelBranding,
   settings,
   onTriggerSecretAdmin,
+  adminLoginOnly = false,
 }) => {
   const [activeTab, setActiveTab] = useState<'login' | 'signup'>('signup');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -201,10 +203,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const tapCountRef = useRef<number>(0);
   const lastTapTimeRef = useRef<number>(0);
+  const lastHandledTapRef = useRef<number>(0);
 
   const handleLogoTap = (e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation();
     const now = Date.now();
+    // Touch devices fire both touchend and click for one tap; count it once.
+    if (now - lastHandledTapRef.current < 350) return;
+    lastHandledTapRef.current = now;
     // If last tap was more than 4.5 seconds ago, reset counter
     if (now - lastTapTimeRef.current > 4500) {
       tapCountRef.current = 1;
@@ -215,32 +221,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (tapCountRef.current >= 7) {
       tapCountRef.current = 0;
-      if (onTriggerSecretAdmin) {
+      // 7 logo taps open the real admin email/password login only.
+      // There is deliberately no local/fake admin session fallback.
+      setActiveTab('login');
+      setErrorMsg('');
+      if (!adminLoginOnly && onTriggerSecretAdmin) {
         onTriggerSecretAdmin();
-      } else {
-        // Fallback: create admin session profile and log in
-        const secretAdminUser: User = {
-          id: 'usr-admin',
-          username: 'yourshivamff_',
-          email: 'admin@smmshivam.com',
-          whatsappNo: '9516862495',
-          balance: 500.0,
-          totalSpent: 0,
-          role: 'admin',
-          apiKey: 'usr_api_key_88f910a2b',
-          status: 'active',
-          referralCode: 'ADMIN09',
-          referralBalance: 0,
-          totalReferralEarnings: 0,
-          totalReferralWithdrawn: 0,
-          referralEligible: true,
-          createdAt: new Date().toISOString(),
-        };
-        onAuthSuccess(secretAdminUser);
-        onClose();
       }
     }
   };
+
+  useEffect(() => {
+    if (isOpen && adminLoginOnly) {
+      setActiveTab('login');
+      setErrorMsg('');
+      setSuccessMsg('');
+      setLoginPassword('');
+    }
+  }, [isOpen, adminLoginOnly]);
 
   useEffect(() => {
     if (isOpen) {
@@ -415,6 +413,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         lowerIdent === 'yourshivamff_' ||
         lowerIdent === 'admin';
 
+      if (adminLoginOnly && !isAdminIdent) {
+        setErrorMsg('Admin login ke liye admin email aur password dalo.');
+        setIsSubmitting(false);
+        return;
+      }
+
       // If user entered a username or phone number (no @), resolve email first
       if (!cleanIdentifier.includes('@')) {
         const existingProfile = await fetchUserProfile('', cleanIdentifier);
@@ -444,15 +448,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           }
         }
 
-        // If user is not yet created in Firebase Auth (e.g. seeded admin or initial user profile), auto-register in Firebase Auth
-        if (!userCredential && isAdminIdent) {
-          try {
-            userCredential = await createUserWithEmailAndPassword(auth, emailToUse, cleanPassword);
-          } catch (createErr) {
-            console.warn('Auto-register admin in Firebase Auth notice:', createErr);
-          }
-        }
-
         if (!userCredential) {
           const rawErr = String(fbErr?.code || fbErr?.message || fbErr).toLowerCase();
           let msg = 'Invalid username/email or password. Please check your credentials and try again.';
@@ -479,6 +474,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       const uid = firebaseUser.uid;
       const userEmail = firebaseUser.email || emailToUse;
+
+      if (
+        adminLoginOnly &&
+        !['shivamnirmalkar26@gmail.com', 'admin@smmshivam.com'].includes(
+          String(firebaseUser.email || '').trim().toLowerCase()
+        )
+      ) {
+        await signOut(auth).catch(() => {});
+        setErrorMsg('Ye admin account nahi hai. Admin email se login karo.');
+        setIsSubmitting(false);
+        return;
+      }
 
       // 3. Use Firebase UID to load user's profile from Realtime Database
       const userProfile = await fetchUserProfile(uid, userEmail);
@@ -541,14 +548,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {displayBrandName}
           </h2>
           <p className="text-xs text-zinc-300 font-bold tracking-wide uppercase mt-1 pointer-events-none">
-            WELCOME TO OUR DIGITAL WORLD
+            {adminLoginOnly ? 'ADMIN LOGIN' : 'WELCOME TO OUR DIGITAL WORLD'}
           </p>
           <p className="text-[11px] text-zinc-400 mt-0.5 pointer-events-none">
-            Sign up or Log in with your WhatsApp No, Email & Password
+            {adminLoginOnly
+              ? 'Admin email aur password dalo, phir admin panel khulega'
+              : 'Sign up or Log in with your WhatsApp No, Email & Password'}
           </p>
         </div>
 
-        {/* Switcher Tabs */}
+        {/* Switcher Tabs (hidden for logo-tap admin login) */}
+        {!adminLoginOnly && (
         <div className="grid grid-cols-2 gap-2 bg-black p-1.5 rounded-2xl border border-zinc-800 mb-6 text-xs font-black">
           <button
             type="button"
@@ -584,6 +594,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
+        )}
+
         {/* Feedback Messages */}
         {errorMsg && (
           <div className="mb-4 p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs font-bold flex items-center gap-2">
@@ -599,7 +611,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         )}
 
         {/* SIGNUP FORM */}
-        {activeTab === 'signup' && (
+        {!adminLoginOnly && activeTab === 'signup' && (
           <form onSubmit={handleSignup} className="space-y-4 text-xs">
             {/* Username */}
             <div>
@@ -713,14 +725,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             {/* Email / WhatsApp / Username */}
             <div>
               <label className="block text-zinc-300 font-extrabold uppercase mb-1">
-                Email / WhatsApp / Username
+                {adminLoginOnly ? 'Admin Email' : 'Email / WhatsApp / Username'}
               </label>
               <div className="relative">
                 <UserIcon className="w-4 h-4 text-yellow-400 absolute left-3.5 top-3.5 pointer-events-none" />
                 <input
                   type="text"
                   required
-                  placeholder="Enter Email, WhatsApp No or Username"
+                  placeholder={adminLoginOnly ? 'Enter admin email' : 'Enter Email, WhatsApp No or Username'}
                   value={loginIdentifier}
                   onChange={(e) => setLoginIdentifier(e.target.value)}
                   className="w-full bg-black border border-zinc-800 focus:border-yellow-400 rounded-xl py-3 pl-10 pr-4 text-yellow-400 font-bold focus:outline-none"
@@ -752,7 +764,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               className="w-full mt-2 py-3.5 bg-gradient-to-r from-yellow-400 via-amber-500 to-yellow-500 hover:from-yellow-300 hover:to-amber-400 text-black font-black text-sm rounded-xl cursor-pointer shadow-lg shadow-yellow-500/20 active:scale-98 transition-all flex items-center justify-center gap-2"
             >
               <LogIn className="w-4 h-4" />
-              <span>{isSubmitting ? 'Logging In...' : 'LOG IN NOW'}</span>
+              <span>{isSubmitting ? 'Logging In...' : adminLoginOnly ? 'ADMIN LOGIN KARO' : 'LOG IN NOW'}</span>
             </button>
           </form>
         )}

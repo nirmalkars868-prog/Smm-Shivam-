@@ -59,9 +59,12 @@ export const ChildPanelLanding: React.FC<ChildPanelLandingProps> = ({
 
   const secretTapCountRef = useRef(0);
   const lastSecretTapTimeRef = useRef(0);
+  const lastHandledSecretTapRef = useRef(0);
 
   const handleSecretTap = () => {
     const now = Date.now();
+    if (now - lastHandledSecretTapRef.current < 350) return;
+    lastHandledSecretTapRef.current = now;
     if (now - lastSecretTapTimeRef.current > 4000) {
       secretTapCountRef.current = 1;
     } else {
@@ -286,7 +289,7 @@ export const ChildPanelLanding: React.FC<ChildPanelLandingProps> = ({
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 w-full backdrop-blur-md bg-black/80 border-b border-zinc-800/80 px-4 sm:px-6 lg:px-8 py-3.5">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 cursor-pointer select-none" onClick={handleSecretTap} onTouchEnd={handleSecretTap}>
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-yellow-500 via-amber-400 to-yellow-300 flex items-center justify-center text-black font-black text-lg shadow-lg shadow-yellow-500/20 overflow-hidden border border-yellow-300">
               {logoUrl ? (
                 <img src={logoUrl} alt={brandName} className="w-full h-full object-cover" />

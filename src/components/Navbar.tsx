@@ -123,11 +123,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
     if (navTapCountRef.current >= 7) {
       navTapCountRef.current = 0;
+      // 7 logo taps only request the real admin login (handled by App).
+      // Never unlock the admin UI locally without authentication.
       if (onSecretAdminUnlock) {
         onSecretAdminUnlock();
       } else {
-        setIsAdmin(true);
-        setCurrentTab('admin-overview');
+        onOpenAuth();
       }
     }
   };
@@ -354,7 +355,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {/* Panel Mode Switcher Tab (Only visible to authenticated Admin users) */}
-            {userInfo && (userInfo.role === 'admin' || (userInfo.email && userInfo.email.toLowerCase().includes('shivamnirmalkar26'))) && (
+            {userInfo && userInfo.email && ['shivamnirmalkar26@gmail.com', 'admin@smmshivam.com'].includes(userInfo.email.trim().toLowerCase()) && (
               <div className="mb-3 grid grid-cols-2 gap-1.5 p-1 bg-zinc-900 rounded-xl border border-zinc-800 text-xs font-black">
                 <button
                   onClick={() => {

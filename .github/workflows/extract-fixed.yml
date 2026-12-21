@@ -1,0 +1,32 @@
+name: Extract fixed code
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip contents to repo root
+        run: |
+          unzip -l Smm-Shivam-fixed-SAFE-for-GitHub.zip
+          mkdir -p /tmp/fixed
+          unzip -o Smm-Shivam-fixed-SAFE-for-GitHub.zip -d /tmp/fixed
+          find /tmp/fixed -type f | sort
+          SRC=/tmp/fixed
+          if [ "$(find /tmp/fixed -mindepth 1 -maxdepth 1 -type d | wc -l)" = "1" ] && [ "$(find /tmp/fixed -mindepth 1 -maxdepth 1 -type f | wc -l)" = "0" ]; then SRC=$(find /tmp/fixed -mindepth 1 -maxdepth 1 -type d); fi
+          echo "Source dir: $SRC"
+          find "$SRC" -name smm_store_data.json -delete
+          find "$SRC" -name .env -delete
+          cp -a "$SRC"/. .
+          rm -f Smm-Shivam-fixed-SAFE-for-GitHub.zip
+          rm -f smm_store_data.json .env
+          git status --short
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Deploy SMM panel fix"
+          git push

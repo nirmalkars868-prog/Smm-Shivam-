@@ -67,7 +67,7 @@ const defaultSettings: AdminSettings = {
   upiId: '9770571091@ybl',
   merchantId: 'SHIVAM_MERCHANT_9770',
   merchantSecret: process.env.MERCHANT_SECRET || '',
-  autoVerifyMerchant: true,
+  autoVerifyMerchant: false,
   minDepositINR: 10,
   exchangeRateINR: 86,
   childPanelPriceINR: 499,
@@ -2195,6 +2195,14 @@ class DatabaseStore {
 
     if (deposit.status !== 'Pending') {
       return { error: `Deposit request is already ${deposit.status.toLowerCase()}` };
+    }
+    const normUtr = String(deposit.utr || '').replace(/\s+/g, '').toUpperCase();
+    const alreadyCredited = this.memoryDb.depositRequests.find(
+      (d) => d.id !== deposit.id && d.status === 'Approved' &&
+        String(d.utr || '').replace(/\s+/g, '').toUpperCase() === normUtr
+    );
+    if (alreadyCredited) {
+      return { error: 'This UTR was already approved for another deposit. Refusing to credit twice.' };
     }
 
     deposit.status = 'Approved';

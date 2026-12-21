@@ -66,7 +66,24 @@ app.get('/api/muse/alerts', (req, res) => {
     id: w.id, username: w.username, amount: w.amount, upiId: w.upiId, upiName: w.upiName,
     status: w.status, requestedAt: w.requestedAt,
   }));
-  res.json({ orders, users, withdrawals, checkedAt: new Date().toISOString() });
+  const allDeposits = db.getDepositRequests();
+  const utrCounts: Record<string, number> = {};
+  for (const d of allDeposits as any[]) {
+    const key = String(d.utr || '').replace(/\s+/g, '').toUpperCase();
+    if (key) utrCounts[key] = (utrCounts[key] || 0) + 1;
+  }
+  const deposits = allDeposits.map((d: any) => {
+    const utr = String(d.utr || '').replace(/\s+/g, '').toUpperCase();
+    const fraudFlags: string[] = [...(Array.isArray(d.fraudFlags) ? d.fraudFlags : [])];
+    if (utr && utrCounts[utr] > 1 && !fraudFlags.includes('DUPLICATE_UTR')) fraudFlags.push('DUPLICATE_UTR');
+    if (!/^\d{12}$/.test(utr) && !fraudFlags.includes('UTR_FORMAT_SUSPECT')) fraudFlags.push('UTR_FORMAT_SUSPECT');
+    return {
+      id: d.id, username: d.username, amount: d.amount, utr: d.utr,
+      status: d.status, createdAt: d.createdAt, fraudFlags,
+      needsManualVerification: d.status === 'Pending',
+    };
+  });
+  res.json({ orders, users, withdrawals, deposits, checkedAt: new Date().toISOString() });
 });
 
 
@@ -391,37 +408,45 @@ app.post('/api/user/deposit-request', async (req, res) => {
       return res.status(400).json({ error: 'Please enter a valid deposit amount' });
     }
 
-    if (!utr || String(utr).trim().length < 4) {
+    const cleanUtr = String(utr || '').replace(/\s+/g, '').toUpperCase();
+    if (!cleanUtr || cleanUtr.length < 4) {
       return res.status(400).json({ error: 'Please enter a valid 12-digit UTR or Transaction ID' });
     }
+    // Fraud check 1: same UTR/transaction ID can never be reused.
+    const duplicate = db.getDepositRequests().find(
+      (d: any) => String(d.utr || '').replace(/\s+/g, '').toUpperCase() === cleanUtr && d.status !== 'Rejected'
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'This Transaction ID / UTR has already been used. Duplicate payment requests are not allowed.' });
+    }
+    // Fraud check 2: UPI UTR is normally exactly 12 digits. Anything else is
+    // accepted only as a flagged request for manual admin verification.
+    const fraudFlags: string[] = [];
+    if (!/^\d{12}$/.test(cleanUtr)) fraudFlags.push('UTR_FORMAT_SUSPECT');
 
     const user = db.getUser(userId);
     const username = user ? user.username : 'demouser';
     const effectiveChildPanelId = childPanelId || user?.childPanelId;
     const childPanel = effectiveChildPanelId ? db.getChildPanel(effectiveChildPanelId) : undefined;
 
-    // Check if auto verify with merchant is enabled
-    let isAutoVerified = false;
-    if (settings.autoVerifyMerchant && settings.merchantId) {
-      // In merchant auto-verification mode, if merchant auto-verify is configured, verify & auto-credit
-      isAutoVerified = true;
-    }
+    // No payment gateway is connected, so a UTR typed by the customer can
+    // never prove payment by itself. Deposits always stay Pending until the
+    // admin checks the amount + UTR in his own UPI/bank app and approves.
+    const isAutoVerified = false;
 
     const deposit = await db.addDepositRequest({
       userId: String(userId),
       username,
       amount: numAmount,
-      utr: String(utr).trim(),
+      utr: cleanUtr,
       paymentMethod: 'QR_UPI',
+      fraudFlags,
     });
 
     if (childPanel) {
       deposit.childPanelId = childPanel.id;
     }
 
-    if (isAutoVerified) {
-      db.approveDepositRequest(deposit.id);
-    }
 
     // Format WhatsApp Message for Admin or Child Owner
     const panelName = childPanel?.branding?.panelName || settings.siteName || 'SMM SHIVAM';
@@ -431,7 +456,7 @@ app.post('/api/user/deposit-request', async (req, res) => {
       `----------------------------------------\n` +
       `👤 *User:* ${username} (ID: ${userId})\n` +
       `💰 *Amount:* ₹${numAmount.toLocaleString('en-IN')}\n` +
-      `📌 *UTR / Ref No:* \`${String(utr).trim()}\` \n` +
+      `📌 *UTR / Ref No:* \`${cleanUtr}\` \n` +
       `🕒 *Time:* ${new Date().toLocaleString()}\n` +
       `----------------------------------------\n` +
       `Please verify payment and credit funds to my ${panelName} account balance. Thanks!`;
@@ -442,9 +467,7 @@ app.post('/api/user/deposit-request', async (req, res) => {
     res.json({
       success: true,
       autoVerified: isAutoVerified,
-      message: isAutoVerified
-        ? 'Payment verified via Merchant ID! Funds added to your balance.'
-        : 'Payment details submitted! Opening WhatsApp chat for instant approval...',
+      message: 'Payment details submitted! Admin will verify in UPI app and approve. Opening WhatsApp chat...',
       deposit,
       whatsappUrl,
       whatsappNumber: cleanWaNum,

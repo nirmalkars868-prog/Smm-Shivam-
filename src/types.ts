@@ -274,6 +274,7 @@ export interface DepositRequest {
   utr: string; // UTR or Transaction Ref Number
   paymentMethod: 'QR_UPI';
   status: 'Pending' | 'Approved' | 'Rejected';
+  fraudFlags?: string[]; // e.g. DUPLICATE_UTR, UTR_FORMAT_SUSPECT
   createdAt: string;
   updatedAt?: string;
 }
